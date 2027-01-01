@@ -169,7 +169,12 @@ pub fn driver_view(w: &World, right_driver: bool, g: &Gfx) -> View {
     // actually on-screen, and deriving the aspect from that same rect, removes both the clipping
     // and any stretch distortion.)
     let vh = (g.sh - 100.0).max(50.0);
-    cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, vh));
+    let (vx, vy, mut vpw, mut vph) = g.viewport_px(0.0, 100.0, g.vw, vh);
+    // Some Android GLES drivers hard-abort on glViewport(w<=0 or h<=0), where desktop GL just
+    // silently tolerates it — clamp defensively so a degenerate rect can never reach the driver.
+    vpw = vpw.max(1);
+    vph = vph.max(1);
+    cam.viewport = Some((vx, vy, vpw, vph));
     cam.aspect = Some(g.vw / vh);
     View { cam, radius: 0 }
 }
