@@ -154,20 +154,9 @@ impl Game {
         }
         // dashboard + needles
         if cam4 && matches!(mode, 2 | 3 | 4) {
-            let tex = &self.a.interior[w.player.kind];
-            g.h(tex, S::INTERIOR[0], cw, sh - 56.0);
-            if g.shift > 0.5 {
-                // extend the dashboard to the screen edges with its outermost columns
-                let d = S::INTERIOR[0];
-                let top = (sh - 56.0) - d.h / 2.0;
-                g.pin.set(Some(0.0));
-                g.blit(tex, Spr { x: d.x, y: d.y, w: 6.0, h: d.h }, 0.0, top, g.shift + 1.0, d.h, false, 0.0);
-                g.blit(tex, Spr { x: d.x + d.w - 6.0, y: d.y, w: 6.0, h: d.h }, 800.0 + g.shift - 1.0, top, g.shift + 1.0, d.h, false, 0.0);
-                g.pin.set(None);
-            }
-            let sp_ = w.speed * (if yard { 0.6213 } else { 1.0 }) * 4.86 + 45.0;
-            g.f(ui, S::INTERIOR[1], cw - 139.0, sh - 52.0, sp_);
-            g.f(ui, S::INTERIOR[1], cw + 134.0, sh - 52.0, 315.0 - (w.gas_left / w.gas_initial) * 88.0);
+            // BMW cockpit rendered in code: wheel turns, needles move
+            let steer = self.session.as_ref().map(|s| s.wheel_angle).unwrap_or(0.0);
+            crate::cockpit::draw_cockpit(steer, w.speed * 3.6, w.gas_left / w.gas_initial.max(1.0), w.vec_inertia.x * 0.02);
         }
         // navigation + coin stack + blinkers + timer (driving only)
         if mode == 3 {

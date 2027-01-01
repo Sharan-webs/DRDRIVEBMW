@@ -1,4 +1,5 @@
 mod assets;
+mod cockpit;
 mod audio;
 mod game;
 mod gfx;
