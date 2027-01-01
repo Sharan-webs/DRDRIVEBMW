@@ -297,7 +297,7 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
                 let frac = 0.7 + 0.3 * done as f32 / total as f32;
                 #[cfg(not(target_arch = "wasm32"))]
                 let frac = done as f32 / total as f32;
-                progress(frac, "", &logo, &font);
+                progress(frac, &format!("Loading {done}/{total}"), &logo, &font);
                 next_frame().await;
                 last_present = macroquad::miniquad::date::now();
             }
