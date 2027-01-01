@@ -123,7 +123,7 @@ pub async fn bytes(base: &str, rel: &str) -> Vec<u8> {
         return b;
     }
     let path = format!("{base}/{rel}");
-    fetch(&path).await.unwrap_or_else(|e| panic!("cannot load {path}: {e}"))
+    match fetch(&path).await { Ok(b) => b, Err(e) => fetch(rel).await.unwrap_or_else(|_| panic!("cannot load {path}: {e}")) }
 }
 
 /// Web only: every asset except the loading-screen ones is shipped as one `assets.bin` that
