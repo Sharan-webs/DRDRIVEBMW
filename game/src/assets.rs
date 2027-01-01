@@ -238,6 +238,15 @@ async fn model(base: &str, rel: &str) -> Model {
     Model::parse(&String::from_utf8_lossy(&b))
 }
 
+
+async fn dbg(msg: &str) {
+    for _ in 0..60 {
+        clear_background(WHITE);
+        draw_text(msg, 40.0, 80.0, 44.0, BLACK);
+        next_frame().await;
+    }
+}
+
 pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &Option<Font>)) -> Assets {
     // Every one of the 30 car slots (purchasable, rental, the two AI kinds, bus and truck)
     // currently uses the same single converted model (see assets/cars/car_m4.*): there's only
@@ -260,11 +269,14 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
     let total = 6 + 30 + road_png.len() + road_obj.len();
     let mut done = 0usize;
 
+    dbg("STEP 2a: font").await;
     let font = match fetch(&format!("{base}/fonts/Roboto-Regular.ttf")).await {
         Ok(b) => load_ttf_font_from_bytes(&b).ok(),
         Err(_) => None,
     };
+    dbg("STEP 2b: logo").await;
     let logo = texture(base, "logo.png", false, false).await;
+    dbg("STEP 2c: logo done").await;
     // web: wait for the single-file asset download (started by index.html), showing MB progress
     #[cfg(target_arch = "wasm32")]
     {
