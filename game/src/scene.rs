@@ -121,8 +121,13 @@ fn camera(fov_deg: f32, near: f32, far: f32, pos: Vec3, target: Vec3, up: Vec3, 
 
 /// Full-layout viewport with the window's aspect (cams 0-3, ending, success, car select).
 fn with_full(mut cam: Camera3D, g: &Gfx) -> Camera3D {
-    cam.viewport = Some(g.viewport_px(0.0, 0.0, g.vw, g.sh));
-    cam.aspect = Some(g.vw / g.sh);
+    if g.sh >= 400.0 {
+        cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, g.vw * 17.0 / 25.0));
+        cam.aspect = Some(1.47);
+    } else {
+        cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, g.sh));
+        cam.aspect = Some(g.vw / g.sh);
+    }
     cam
 }
 
@@ -156,15 +161,16 @@ pub fn driver_view(w: &World, right_driver: bool, g: &Gfx) -> View {
     tgt.z += s * side.y * 0.08;
     let up = vec3(-w.vec_inertia.x * 0.005, 1.0, -w.vec_inertia.y * 0.005);
     let mut cam = camera(45.0, 0.8, 210.0, pos, tgt, up, None);
-    // the original lifts the 3D view W/8 above the bottom edge (the dashboard covers it) and, on
-    // 16:9-ish screens, uses a fixed 1.47 aspect with a taller-than-screen viewport
-    if g.sh >= 400.0 {
-        cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, g.vw * 17.0 / 25.0));
-        cam.aspect = Some(1.47);
-    } else {
-        cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, g.sh));
-        cam.aspect = Some(g.vw / g.sh);
-    }
+    // Lift the 3D view 100 (virtual) units above the bottom edge so the dashboard covers that
+    // strip, and fill everything above it, full width. (The old fixed-1.47/taller-than-screen
+    // viewport was tuned for a narrower device screen with a big top letterbox gap; on a plain
+    // 16:9 PC window there is no such gap, so that viewport ran off the top of the window and
+    // silently clipped away the horizon / road ahead. Sizing the viewport to the space that is
+    // actually on-screen, and deriving the aspect from that same rect, removes both the clipping
+    // and any stretch distortion.)
+    let vh = (g.sh - 100.0).max(50.0);
+    cam.viewport = Some(g.viewport_px(0.0, 100.0, g.vw, vh));
+    cam.aspect = Some(g.vw / vh);
     View { cam, radius: 0 }
 }
 
