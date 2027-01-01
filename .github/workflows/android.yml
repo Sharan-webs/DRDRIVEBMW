@@ -37,7 +37,7 @@ jobs:
           key: android-apk
 
       - name: Install cargo-quad-apk
-        run: cargo install cargo-quad-apk --locked
+        run: cargo install --git https://github.com/not-fl3/cargo-quad-apk cargo-quad-apk
 
       - name: Build APK (release)
         working-directory: game
