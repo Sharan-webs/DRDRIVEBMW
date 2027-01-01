@@ -25,7 +25,7 @@ fn conf() -> Conf {
         window_width: 1280,
         window_height: 720,
         high_dpi: true,
-        sample_count: 4,
+        sample_count: if cfg!(target_os = "android") { 0 } else { 4 },
         ..Default::default()
     }
 }
