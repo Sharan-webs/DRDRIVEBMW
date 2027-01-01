@@ -19,3 +19,15 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+# Android APK packaging (cargo-quad-apk reads this; used by .github/workflows/android.yml)
+[package.metadata.android]
+package_name = "com.dodex.drdriving"
+label = "Dr. Driving"
+assets = "../assets"
+res = "../android/res"
+target_sdk_version = 34
+min_sdk_version = 26
+version_code = 1
+version_name = "0.1.0"
+opengles_version_major = 3
