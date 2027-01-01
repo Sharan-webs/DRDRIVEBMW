@@ -121,7 +121,6 @@ async fn debug_step(msg: &str) {
 }
 
 pub async fn run() {
-    debug_step("STEP 1: start").await;
     let o = parse();
     let base = assets::find_assets();
     if o.ephemeral || o.shot.is_some() {
@@ -130,9 +129,7 @@ pub async fn run() {
     let mut save = if o.shot.is_some() || o.ephemeral { demo_save() } else { persist::load() };
     save.gui_size = if o.gui > 0 { o.gui } else { save.gui_size };
     let seed = o.seed.unwrap_or_else(|| (macroquad::miniquad::date::now() * 1000.0) as i64);
-    debug_step("STEP 2: save loaded, loading assets").await;
     let mut game = boot(&base, save, seed).await;
-    debug_step("STEP 3: assets done").await;
     if o.audio_test {
         println!("audio backend: {}", game.audio.backend_name());
         game.audio.play(crate::audio::Snd::Horn, 1.0);

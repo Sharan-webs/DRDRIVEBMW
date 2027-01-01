@@ -269,14 +269,17 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
     let total = 6 + 30 + road_png.len() + road_obj.len();
     let mut done = 0usize;
 
-    dbg("STEP 2a: font").await;
     let font = match fetch(&format!("{base}/fonts/Roboto-Regular.ttf")).await {
         Ok(b) => load_ttf_font_from_bytes(&b).ok(),
         Err(_) => None,
     };
-    dbg("STEP 2b: logo").await;
-    let logo = texture(base, "logo.png", false, false).await;
-    dbg("STEP 2c: logo done").await;
+    let logo = match fetch(&format!("{base}/logo.png")).await {
+        Ok(b) => match Image::from_file_with_format(&b, None) {
+            Ok(img) => Texture2D::from_image(&img),
+            Err(_) => Texture2D::from_image(&Image::gen_image_color(2, 2, WHITE)),
+        },
+        Err(_) => Texture2D::from_image(&Image::gen_image_color(2, 2, WHITE)),
+    };
     // web: wait for the single-file asset download (started by index.html), showing MB progress
     #[cfg(target_arch = "wasm32")]
     {
