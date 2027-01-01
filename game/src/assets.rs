@@ -75,7 +75,7 @@ pub fn set_loading_draw(f: Option<Box<dyn Fn()>>) {
 }
 
 /// Runs `fut` to completion; on the web the loading screen is redrawn every frame meanwhile.
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
 async fn present_while<T: 'static + std::any::Any>(fut: impl std::future::Future<Output = T> + 'static + Send) -> T {
     let co = macroquad::experimental::coroutines::start_coroutine(fut);
     while !co.is_done() {
@@ -93,12 +93,12 @@ async fn present_while<T: 'static + std::any::Any>(fut: impl std::future::Future
 /// `load_sound_from_bytes` (on the web the decode takes several frames) without black flashes.
 #[cfg(native_audio)]
 pub async fn decode_sound(data: &[u8]) -> Result<macroquad::audio::Sound, macroquad::Error> {
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     {
         let d = data.to_vec();
         present_while(async move { macroquad::audio::load_sound_from_bytes(&d).await }).await
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         macroquad::audio::load_sound_from_bytes(data).await
     }
@@ -106,19 +106,19 @@ pub async fn decode_sound(data: &[u8]) -> Result<macroquad::audio::Sound, macroq
 
 /// `load_file`, but on the web keep presenting the loading screen every frame while waiting.
 async fn fetch(path: &str) -> Result<Vec<u8>, macroquad::Error> {
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     {
         let p = path.to_string();
         present_while(async move { load_file(&p).await }).await
     }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         load_file(path).await
     }
 }
 
 pub async fn bytes(base: &str, rel: &str) -> Vec<u8> {
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     if let Some(b) = bundle::get(rel) {
         return b;
     }
@@ -130,7 +130,7 @@ pub async fn bytes(base: &str, rel: &str) -> Vec<u8> {
 /// `index.html` starts downloading immediately (one request, real byte progress), instead of
 /// ~170 sequential requests. Layout: repeated `[u16 path len][path][u32 data len][data]`
 /// (little endian), written by `web/build.sh`. Files not in it fall back to a normal fetch.
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
 pub mod bundle {
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -266,7 +266,7 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
     };
     let logo = texture(base, "logo.png", false, false).await;
     // web: wait for the single-file asset download (started by index.html), showing MB progress
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     {
         loop {
             let (state, loaded, size) = bundle::status();
@@ -293,9 +293,9 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
             done += 1;
             let now = macroquad::miniquad::date::now();
             if now - last_present > 0.012 || done == total {
-                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+                #[cfg(target_arch = "wasm32")]
                 let frac = 0.7 + 0.3 * done as f32 / total as f32;
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                #[cfg(not(target_arch = "wasm32"))]
                 let frac = done as f32 / total as f32;
                 progress(frac, "", &logo, &font);
                 next_frame().await;
