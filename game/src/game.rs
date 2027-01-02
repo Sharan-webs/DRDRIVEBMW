@@ -1159,7 +1159,13 @@ impl Game {
         self.camera_mode = s.camera_mode;
         if s.world.drifting {
             let p = &s.world.player;
-            self.drifts.push(DriftMark { x: p.x, y: p.y, angle: 180.0 - p.angle });
+            // spacing gate: one mark per 0.45 units travelled, not one per frame
+            let far = self.drifts.marks.last().map_or(true, |d| {
+                (d.x - p.x).powi(2) + (d.y - p.y).powi(2) > 0.45 * 0.45
+            });
+            if far {
+                self.drifts.push(DriftMark { x: p.x, y: p.y, angle: 180.0 - p.angle });
+            }
         }
         let sound_on = !self.save.sound_disabled;
         for e in events {

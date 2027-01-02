@@ -86,7 +86,7 @@ impl TrafficCar {
         self.wheel_back = info.wheel_back;
         self.wheel_width_ratio = info.wheel_width_ratio;
         self.ang_distance = 0.0;
-        self.ang_velocity = 50.0 / info.wheel_height;
+        self.ang_velocity = 57.2958 / info.wheel_height;
 
         self.rec.c.x = (cell_x * BLOCK) as f32 + dir.x as f32 * offset;
         self.rec.c.y = (cell_y * BLOCK) as f32 + dir.y as f32 * offset;

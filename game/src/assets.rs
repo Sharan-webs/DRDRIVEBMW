@@ -19,18 +19,19 @@ pub struct Assets {
     pub interior: Vec<Texture2D>,
     pub road_tex: Vec<Texture2D>,
     /// `Rc`, not an owned `Model` per slot: every one of the 30 car slots currently points at
-    /// the same BMW M4 asset (see `car_obj`/`light_obj` below), so this shares the one parsed
+    /// the same BMW M5 CS asset (see `car_obj`/`light_obj` below), so this shares the one parsed
     /// mesh (and, for textures, the one GPU resource) across all of them instead of loading and
     /// uploading 30 duplicate copies of an identical ~56k-triangle model.
     pub car_model: Vec<Rc<Model>>,
     pub light_model: Vec<Rc<Model>>,
     pub road_model: Vec<Model>,
-    /// Cockpit interior (dashboard/seats/console/sun visors/mirror) and the separately-rigged
-    /// steering wheel, drawn only in driver view (see `scene::render_world`'s `cockpit` param).
-    /// One of each - there's only the one car - sharing `cabin_tex` between both models.
-    pub cabin_model: Model,
-    pub wheel_model: Model,
-    pub cabin_tex: Texture2D,
+    /// Transparent glass layer (drawn last, after body/steering, so depth-write does not hide
+    /// the cabin) and the separately-rigged steering wheel, drawn in driver view.
+    /// The M5 body model already contains its own cabin. Both share the car palette texture.
+    pub glass_model: Model,
+    pub steering_model: Model,
+    pub gear_model: Model,
+    pub glass_tex: Texture2D,
     pub font: Option<Font>,
     pub mats: crate::scene::Materials,
     /// base path/URL the assets were loaded from (audio uses it too)
@@ -258,12 +259,12 @@ async fn dbg(msg: &str) {
 
 pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &Option<Font>)) -> Assets {
     // Every one of the 30 car slots (purchasable, rental, the two AI kinds, bus and truck)
-    // currently uses the same single converted model (see assets/cars/car_m4.*): there's only
+    // currently uses the same single converted model (see assets/cars/car_m5.*): there's only
     // one car in the game right now. These closures stay indexed by `i` so a future re-split
     // back into per-slot assets is just editing the match arms below.
-    let car_png = |_i: usize| "cars/car_m4.png".to_string();
-    let car_obj = |_i: usize| "cars/car_m4.obj".to_string();
-    let light_obj = |_i: usize| "cars/light_m4.obj".to_string();
+    let car_png = |_i: usize| "cars/car_m5.png".to_string();
+    let car_obj = |_i: usize| "cars/car_m5.obj".to_string();
+    let light_obj = |_i: usize| "cars/car_light.obj".to_string();
     // index order is the one used by the original `Assets.roadTextures` / `roadModels`
     let road_png = [
         "road_road", "road_barricade", "check", "sky", "road_traffic_off", "road_traffic_on", "tiretrack", "tire", "driver", "light", "police", "vip",
@@ -273,9 +274,9 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
         "road_road", "road_barricade", "check", "sky", "road_traffic_off", "road_traffic_on", "tiretrack", "tire", "driver", "drivers", "police", "polices",
         "parking_off", "parking_on", "driver2", "driver2s", "vip", "vips", "road_block", "road_fence",
     ];
-    let interior = |_i: usize| "interior/interior_m4.png".to_string();
+    let interior = |_i: usize| "cars/hud_m5.png".to_string();
 
-    let total = 6 + 30 + road_png.len() + road_obj.len() + 1; // +1 for the cockpit cabin/wheel/texture step below
+    let total = 6 + 30 + road_png.len() + road_obj.len() + 1; // +1 for the glass/steering/texture step below
     let mut done = 0usize;
 
     let font = match fetch(&format!("{base}/fonts/Roboto-Regular.ttf")).await {
@@ -404,9 +405,10 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
         step!();
     }
 
-    let cabin_model = model(base, "cars/car_cabin.obj").await;
-    let wheel_model = model(base, "cars/car_wheel.obj").await;
-    let cabin_tex = texture(base, "cars/car_cabin.png", false, false).await;
+    let glass_model = model(base, "cars/car_glass.obj").await;
+    let steering_model = model(base, "cars/car_steering.obj").await;
+    let gear_model = model(base, "cars/car_gear.obj").await;
+    let glass_tex = texture(base, "cars/car_m5.png", false, false).await;
     step!();
 
     Assets {
@@ -421,9 +423,10 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
         car_model,
         light_model,
         road_model,
-        cabin_model,
-        wheel_model,
-        cabin_tex,
+        glass_model,
+        steering_model,
+        gear_model,
+        glass_tex,
         font,
         mats: crate::scene::make_materials(),
         base: base.to_string(),

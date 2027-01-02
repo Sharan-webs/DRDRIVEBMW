@@ -88,12 +88,12 @@ impl DriftMarks {
         self.next = 0;
     }
     pub fn push(&mut self, m: DriftMark) {
-        if self.marks.len() < 50 {
+        if self.marks.len() < 40 {
             self.marks.push(m);
         } else {
             self.marks[self.next] = m;
         }
-        self.next = (self.next + 1) % 50;
+        self.next = (self.next + 1) % 40;
     }
 }
 
@@ -268,37 +268,46 @@ pub fn mirror_view(w: &World, which: u8) -> View {
     }
 }
 
-/// Rotates `car_wheel.obj` about its own hub by `steer_deg`, in the same car-local space the
+/// Rotates `car_steering.obj` about its own hub by `steer_deg`, in the same car-local space the
 /// model's vertices are already in (before the outer `at(...)` body transform is applied).
-/// Pivot and spin axis were measured directly off the wheel mesh with a PCA over its points (the
-/// smallest-variance axis is the disc's own normal) - see `convert_interior.py`'s `cabin_placement.txt`.
+/// Pivot and spin axis were measured off the converted M5 CS steering mesh with a PCA over its
+/// points (the smallest-variance axis is the disc's own normal).
 fn steering_wheel_spin(steer_deg: f32) -> Mat4 {
-    const PIVOT: Vec3 = vec3(0.3955, 0.9193, 0.3554);
-    const AXIS: Vec3 = vec3(0.0022, -0.3047, 0.9524);
+    const PIVOT: Vec3 = vec3(0.388, 0.760, 0.300); // hub centre, roundel dead centre
+    const AXIS: Vec3 = vec3(0.0, -0.280, 0.960);
     Mat4::from_translation(PIVOT) * Mat4::from_axis_angle(AXIS, steer_deg * DEG) * Mat4::from_translation(-PIVOT)
 }
 
 fn draw_wheels(a: &Assets, cx: f32, cz: f32, yaw: f32, h: f32, front: f32, back: f32, ratio: f32, spin: f32) {
-    draw_wheels_tinted(a, cx, cz, yaw, h, front, back, ratio, spin, WHITE);
+    draw_wheels_tinted(a, cx, cz, yaw, h, front, back, ratio, spin, WHITE, 0.0);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_wheels_tinted(a: &Assets, cx: f32, cz: f32, yaw: f32, h: f32, front: f32, back: f32, ratio: f32, spin: f32, tint: Color) {
+#[allow(clippy::too_many_arguments)]
+fn draw_wheels_tinted(a: &Assets, cx: f32, cz: f32, yaw: f32, h: f32, front: f32, back: f32, ratio: f32, spin: f32, tint: Color, steer_deg: f32) {
+    // single-wheel model (envi/tire.obj): drawn 4x, spinning full-round with travel;
+    // front pair also yaws with the player's steering input
     let base = at(cx, h, cz, yaw);
-    let scale = Mat4::from_scale(vec3(ratio, h, h));
-    let spin = Mat4::from_rotation_x(spin * DEG);
-    for z in [front, -back] {
-        let m = base * Mat4::from_translation(vec3(0.0, 0.0, z)) * spin * scale;
+    let _ = ratio; let scale = Mat4::from_scale(vec3(0.62, h * 1.06, h * 1.06)); // arch cutout in body; outer face 0.924 flush, tyre fills arch
+    let spin_m = Mat4::from_rotation_x(spin * DEG);
+    for (x, z, is_front) in [(0.75, front, true), (-0.75, front, true), (0.75, -back, false), (-0.75, -back, false)] {
+        let yaw_m = if is_front {
+            Mat4::from_rotation_y((steer_deg * 0.12).clamp(-35.0, 35.0) * DEG) // front tyres follow steering L/R
+        } else {
+            Mat4::IDENTITY
+        };
+        let mirror = if x < 0.0 { Mat4::from_scale(vec3(-1.0, 1.0, 1.0)) } else { Mat4::IDENTITY };
+        let m = base * Mat4::from_translation(vec3(x, 0.0, z)) * yaw_m * spin_m * mirror * scale;
         a.road_model[7].draw(&a.road_tex[7], &m, tint);
     }
 }
 
 /// Draws the whole scene for the active camera (`renderObject`).
-/// `cockpit`: `Some(steer_deg)` draws the 3D dashboard/seats/console and the separately-rigged
-/// steering wheel (rotated by `steer_deg` about its own hub) right after the player's car body -
+/// `cockpit`: `Some(steer_deg)` draws the separately-rigged steering wheel (rotated by
+/// `steer_deg` about its own hub; the cabin itself is part of the M5 body model) -
 /// pass `None` from any view where the player isn't sitting in the driver's seat (chase cameras,
 /// mirrors), since there's no reason to pay for that draw when it can't be seen.
-pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drifts: &DriftMarks, cockpit: Option<f32>) {
+pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drifts: &DriftMarks, cockpit: Option<f32>, steer_deg: f32) {
     set_camera(&view.cam);
     if view.cam.render_target.is_some() {
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
@@ -412,21 +421,36 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
         let m = at(c.rec.c.x - ox, 0.0, c.rec.c.y - oy, 180.0 - c.angle as f32);
         a.car_model[c.kind].draw(&a.car_tex[c.kind], &m, WHITE);
         if c.braking {
-            a.light_model[c.kind].draw(&rt[9], &m, WHITE);
+            a.light_model[c.kind].draw(&a.car_tex[c.kind], &m, WHITE);
         }
         draw_wheels(a, c.rec.c.x - ox, c.rec.c.y - oy, 180.0 - c.angle as f32, c.wheel_height, c.wheel_front, c.wheel_back, c.wheel_width_ratio, c.ang_distance);
+        a.glass_model.draw(&a.glass_tex, &m, WHITE);
     }
     let p = &w.player;
-    let m = at(p.cx - ox, 0.0, p.cy - oy, 180.0 - p.angle);
+    // subtle suspension bounce that grows with speed
+    let bounce = 0.010 * (get_time() as f32 * 16.0).sin() * (w.speed.abs() * 0.08).clamp(0.0, 1.0);
+    let m = at(p.cx - ox, bounce, p.cy - oy, 180.0 - p.angle);
     a.car_model[p.kind].draw(&a.car_tex[p.kind], &m, WHITE);
     if p.braking {
-        a.light_model[p.kind].draw(&rt[9], &m, WHITE);
+        a.light_model[p.kind].draw(&a.car_tex[p.kind], &m, WHITE);
     }
-    draw_wheels(a, p.cx - ox, p.cy - oy, 180.0 - p.angle, p.wheel_height, car(p.kind).wheel_front, car(p.kind).wheel_back, car(p.kind).wheel_width_ratio, p.ang_distance);
+    // indicator blink while steering hard (amber tint, 2 Hz)
+    if cockpit.map(|d| d.abs() > 45.0).unwrap_or(false) && (get_time() * 2.0) % 1.0 < 0.55 {
+        a.light_model[p.kind].draw(&a.car_tex[p.kind], &m, Color::new(1.0, 0.62, 0.08, 1.0));
+    }
+    draw_wheels_tinted(a, p.cx - ox, p.cy - oy, 180.0 - p.angle, p.wheel_height, car(p.kind).wheel_front, car(p.kind).wheel_back, car(p.kind).wheel_width_ratio, p.ang_distance, WHITE, steer_deg);
     if let Some(steer_deg) = cockpit {
-        a.cabin_model.draw(&a.cabin_tex, &m, WHITE);
-        a.wheel_model.draw(&a.cabin_tex, &(m * steering_wheel_spin(steer_deg)), WHITE);
+        let pulse = 0.94 + 0.06 * (get_time() as f32 * 2.2).sin();
+        a.steering_model.draw(&a.glass_tex, &(m * steering_wheel_spin(steer_deg)), Color::new(pulse, pulse, pulse, 1.0));
+        // animated gear lever: tilts fore/aft by gear (P R N D = 0..3)
+        let tilt = (w.gear as f32 - 1.5) * 14.0;
+        let gear_m = m
+            * Mat4::from_translation(vec3(0.0, 0.66, 0.05))
+            * Mat4::from_rotation_x(tilt * DEG);
+        a.gear_model.draw(&a.glass_tex, &gear_m, WHITE);
     }
+    // glass last: transparent layer over the cabin (windshield/windows), depth-write on
+    a.glass_model.draw(&a.glass_tex, &m, WHITE);
 
     // the remote opponent (`renderOpponentCar`): drawn with glColor4f(0.2, 0.2, 0.2, 0.2), a faint
     // dark shadow of a car that never collides with ours
@@ -435,7 +459,8 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
         let ghost = Color::new(0.2, 0.2, 0.2, 0.2);
         let m = at(o.cx - ox, 0.0, o.cy - oy, 180.0 - o.angle);
         a.car_model[o.kind].draw(&a.car_tex[o.kind], &m, ghost);
-        draw_wheels_tinted(a, o.cx - ox, o.cy - oy, 180.0 - o.angle, o.wheel_height, car(o.kind).wheel_front, car(o.kind).wheel_back, car(o.kind).wheel_width_ratio, o.ang_distance, ghost);
+        a.glass_model.draw(&a.glass_tex, &m, ghost);
+        draw_wheels_tinted(a, o.cx - ox, o.cy - oy, 180.0 - o.angle, o.wheel_height, car(o.kind).wheel_front, car(o.kind).wheel_back, car(o.kind).wheel_width_ratio, o.ang_distance, ghost, 0.0);
     }
 
     // roadside fences
@@ -487,9 +512,11 @@ pub fn render_cur_car(a: &Assets, g: &Gfx, kind: usize) {
     let info = car(kind);
     let m = Mat4::from_rotation_y(330.0_f32.to_radians());
     a.car_model[kind].draw(&a.car_tex[kind], &m, WHITE);
-    let scale = Mat4::from_scale(vec3(info.wheel_width_ratio, info.wheel_height, info.wheel_height));
-    for z in [info.wheel_front, -info.wheel_back] {
-        let wm = m * Mat4::from_translation(vec3(0.0, info.wheel_height, z)) * scale;
+    a.glass_model.draw(&a.glass_tex, &m, WHITE);
+    let scale = Mat4::from_scale(vec3(0.62, info.wheel_height * 1.06, info.wheel_height * 1.06));
+    for (x, z) in [(0.75, info.wheel_front), (-0.75, info.wheel_front), (0.75, -info.wheel_back), (-0.75, -info.wheel_back)] {
+        let mirror = if x < 0.0 { Mat4::from_scale(vec3(-1.0, 1.0, 1.0)) } else { Mat4::IDENTITY };
+        let wm = m * Mat4::from_translation(vec3(x, info.wheel_height, z)) * mirror * scale;
         a.road_model[7].draw(&a.road_tex[7], &wm, WHITE);
     }
     gl_use_default_material();
@@ -500,6 +527,6 @@ pub fn render_cur_car(a: &Assets, g: &Gfx, kind: usize) {
 pub fn render_mirror(a: &Assets, w: &World, right_driver: bool, which: u8, rt: &RenderTarget, drifts: &DriftMarks) {
     let mut view = mirror_view(w, which);
     view.cam.render_target = Some(rt.clone());
-    render_world(a, w, right_driver, &view, drifts, None); // mirrors never show the cockpit interior
+    render_world(a, w, right_driver, &view, drifts, None, 0.0); // mirrors never show the steering wheel
     set_default_camera();
 }

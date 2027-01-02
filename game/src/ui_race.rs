@@ -35,7 +35,7 @@ impl Game {
     pub fn render_car_select(&mut self) {
         clear_background(BLACKISH);
         let view = scene::carselect_view(&self.world, self.mode_time * 0.1, self.save.right_driver, &self.g);
-        scene::render_world(&self.a, &self.world, self.save.right_driver, &view, &self.drifts, None);
+        scene::render_world(&self.a, &self.world, self.save.right_driver, &view, &self.drifts, None, 0.0);
         set_default_camera();
         self.render_gold(0, 0);
         let sh = self.g.sh;
@@ -108,7 +108,7 @@ impl Game {
         };
         clear_background(BLACKISH);
         let cockpit = if cam4 { Some(s.wheel_angle) } else { None };
-        scene::render_world(&self.a, w, rd, &view, &self.drifts, cockpit);
+        scene::render_world(&self.a, w, rd, &view, &self.drifts, cockpit, s.wheel_angle); // tyres yaw in all views
         set_default_camera();
 
         // mirror frames + pictures
@@ -156,7 +156,7 @@ impl Game {
         // speed/fuel readout (the real dashboard's gauge cluster is a static texture - see
         // game/src/cockpit.rs - so this is the one bit of live info it can't show on its own)
         if cam4 && matches!(mode, 2 | 3 | 4) {
-            crate::cockpit::draw_speed_hud(w.speed * 3.6, w.gas_left / w.gas_initial.max(1.0));
+            crate::cockpit::draw_instruments(w.speed * 3.6, w.gas_left / w.gas_initial.max(1.0), w.gear);
         }
         // navigation + coin stack + blinkers + timer (driving only)
         if mode == 3 {

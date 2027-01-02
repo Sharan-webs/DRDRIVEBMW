@@ -1,5 +1,7 @@
-//! Wavefront OBJ models as the original game loads them: positions + texture coordinates only,
-//! faces taken as triangles, `v` flipped (`1 - vt.y`), no lighting.
+//! Wavefront OBJ models: positions + texture coordinates, faces taken as triangles,
+//! `v` flipped (`1 - vt.y`). Optional per-vertex color extension `v x y z r g b [a]`
+//! carries baked smooth (Gouraud) shading, multiplied with texture and draw tint;
+//! models without it default to white (unchanged original look).
 
 use macroquad::models::{draw_mesh, Mesh, Vertex};
 use macroquad::prelude::*;
@@ -7,6 +9,7 @@ use macroquad::prelude::*;
 pub struct Model {
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
+    col: Vec<[f32; 4]>,
 }
 
 fn index(tok: &str, count: usize) -> usize {
@@ -21,9 +24,11 @@ fn index(tok: &str, count: usize) -> usize {
 impl Model {
     pub fn parse(text: &str) -> Model {
         let mut v: Vec<[f32; 3]> = Vec::new();
+        let mut vc: Vec<[f32; 4]> = Vec::new();
         let mut vt: Vec<[f32; 2]> = Vec::new();
         let mut pos = Vec::new();
         let mut uv = Vec::new();
+        let mut col = Vec::new();
         for line in text.lines() {
             let mut it = line.split_whitespace();
             match it.next() {
@@ -31,6 +36,11 @@ impl Model {
                     let p: Vec<f32> = it.filter_map(|s| s.parse().ok()).collect();
                     if p.len() >= 3 {
                         v.push([p[0], p[1], p[2]]);
+                        vc.push(if p.len() >= 6 {
+                            [p[3], p[4], p[5], if p.len() >= 7 { p[6] } else { 1.0 }]
+                        } else {
+                            [1.0, 1.0, 1.0, 1.0]
+                        });
                     }
                 }
                 Some("vt") => {
@@ -44,6 +54,7 @@ impl Model {
                         let mut parts = corner.split('/');
                         let vi = index(parts.next().unwrap_or("1"), v.len());
                         pos.push(v.get(vi).copied().unwrap_or([0.0; 3]));
+                        col.push(vc.get(vi).copied().unwrap_or([1.0, 1.0, 1.0, 1.0]));
                         let t = parts.next().filter(|s| !s.is_empty()).map(|s| index(s, vt.len()));
                         uv.push(t.and_then(|i| vt.get(i).copied()).unwrap_or([0.0, 0.0]));
                     }
@@ -51,7 +62,7 @@ impl Model {
                 _ => {}
             }
         }
-        Model { pos, uv }
+        Model { pos, uv, col }
     }
 
     /// UV bounding box (u0, v0, u1, v1, in 0..1 image space, top-down) of the flat shadow quad baked
@@ -88,7 +99,9 @@ impl Model {
             let mut vertices = Vec::with_capacity(end - start);
             for i in start..end {
                 let p = m.transform_point3(vec3(self.pos[i][0], self.pos[i][1], self.pos[i][2]));
-                vertices.push(Vertex::new2(p, vec2(self.uv[i][0], self.uv[i][1]), tint));
+                let c = self.col[i];
+                let color = Color::new(tint.r * c[0], tint.g * c[1], tint.b * c[2], tint.a * c[3]);
+                vertices.push(Vertex::new2(p, vec2(self.uv[i][0], self.uv[i][1]), color));
             }
             let indices: Vec<u16> = (0..vertices.len() as u16).collect();
             draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });

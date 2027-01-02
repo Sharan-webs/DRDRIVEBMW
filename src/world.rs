@@ -175,7 +175,7 @@ impl Vehicle {
         self.angle = angle;
         self.wheel_height = info.wheel_height;
         self.ang_distance = 0.0;
-        self.ang_velocity = 50.0 / info.wheel_height;
+        self.ang_velocity = 57.2958 / info.wheel_height;
         self.pitch = info.pitch;
         self.wheel_factor = info.wheel_factor;
         let (l, w) = (info.half_length, info.half_width);
@@ -199,7 +199,7 @@ impl Vehicle {
         self.cell_y = java_round(self.cy / BLOCK as f32);
         self.wheel_height = info.wheel_height;
         self.ang_distance = 0.0;
-        self.ang_velocity = 50.0 / info.wheel_height;
+        self.ang_velocity = 57.2958 / info.wheel_height;
         self.pitch = info.pitch;
         self.wheel_factor = info.wheel_factor;
     }
@@ -1199,7 +1199,9 @@ impl World {
             }
             self.player.x += self.player.v.x * dt;
             self.player.y += self.player.v.y * dt;
-            self.player.ang_distance += self.speed * dt * self.player.ang_velocity;
+            let fwd = self.player.v.x * (DEG2RAD * self.player.angle).sin()
+                - self.player.v.y * (DEG2RAD * self.player.angle).cos();
+            self.player.ang_distance += fwd * dt * self.player.ang_velocity;
 
             let along = if self.curr_dir.x == 0 {
                 (self.dst.1 * 140) as f32 - self.player.y
