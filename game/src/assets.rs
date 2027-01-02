@@ -25,6 +25,12 @@ pub struct Assets {
     pub car_model: Vec<Rc<Model>>,
     pub light_model: Vec<Rc<Model>>,
     pub road_model: Vec<Model>,
+    /// Cockpit interior (dashboard/seats/console/sun visors/mirror) and the separately-rigged
+    /// steering wheel, drawn only in driver view (see `scene::render_world`'s `cockpit` param).
+    /// One of each - there's only the one car - sharing `cabin_tex` between both models.
+    pub cabin_model: Model,
+    pub wheel_model: Model,
+    pub cabin_tex: Texture2D,
     pub font: Option<Font>,
     pub mats: crate::scene::Materials,
     /// base path/URL the assets were loaded from (audio uses it too)
@@ -269,7 +275,7 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
     ];
     let interior = |_i: usize| "interior/interior_m4.png".to_string();
 
-    let total = 6 + 30 + road_png.len() + road_obj.len();
+    let total = 6 + 30 + road_png.len() + road_obj.len() + 1; // +1 for the cockpit cabin/wheel/texture step below
     let mut done = 0usize;
 
     let font = match fetch(&format!("{base}/fonts/Roboto-Regular.ttf")).await {
@@ -398,6 +404,11 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
         step!();
     }
 
+    let cabin_model = model(base, "cars/car_cabin.obj").await;
+    let wheel_model = model(base, "cars/car_wheel.obj").await;
+    let cabin_tex = texture(base, "cars/car_cabin.png", false, false).await;
+    step!();
+
     Assets {
         ui,
         menu,
@@ -410,6 +421,9 @@ pub async fn load(base: &str, progress: &mut dyn FnMut(f32, &str, &Texture2D, &O
         car_model,
         light_model,
         road_model,
+        cabin_model,
+        wheel_model,
+        cabin_tex,
         font,
         mats: crate::scene::make_materials(),
         base: base.to_string(),

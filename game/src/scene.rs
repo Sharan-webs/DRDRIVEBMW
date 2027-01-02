@@ -102,6 +102,11 @@ pub struct View {
     pub cam: Camera3D,
     /// Extra cells drawn around the player (`renderObject(cam, radius)`).
     pub radius: i32,
+    /// World-space point this frame's camera/model matrices are built relative to (see
+    /// "floating origin" note on `chase_view`/`driver_view`/`mirror_view`). `Vec2::ZERO` for
+    /// views that stay in absolute world space (car select, ending, success - all short,
+    /// one-off cameras where this never matters).
+    pub origin: Vec2,
 }
 
 fn camera(fov_deg: f32, near: f32, far: f32, pos: Vec3, target: Vec3, up: Vec3, aspect: Option<f32>) -> Camera3D {
@@ -132,6 +137,22 @@ fn with_full(mut cam: Camera3D, g: &Gfx) -> Camera3D {
 }
 
 /// Chase cameras 2 (far) and 3 (near): behind the car along its (slightly lagged) heading.
+///
+/// Floating origin: `w.player.cx/cy` (and everything else in world.rs) keeps growing for as
+/// long as the player keeps driving in one direction - there's no wraparound or rebasing in the
+/// simulation, by design, since save games/online play need those absolute coordinates to stay
+/// meaningful. After enough distance those f32 values get big enough that their own precision
+/// (an f32 only carries ~7 significant digits) stops being fine enough for a ~3m-wide road lane,
+/// and *everything* on screen starts to visibly swim/judder every frame - worse the further out
+/// you are. That's the "fine at first, laggy once you've driven a while" symptom: it's not a
+/// slowdown, it's a precision problem, and it scales with distance exactly like that.
+/// The fix is to keep the simulation's coordinates exactly as they are (so nothing about
+/// physics, missions, saves or netplay changes) and instead make *rendering* relative to the
+/// player's current position each frame: every position fed to the camera or to a model matrix
+/// has `origin` subtracted first, so the numbers the GPU actually sees always stay small (a few
+/// hundred units at most, the draw radius) no matter how far `cx`/`cy` have grown. `render_world`
+/// below does the same subtraction for every car/building/road tile it draws, using this same
+/// `origin`, so everything stays in the same shifted frame together.
 pub fn chase_view(w: &World, idx: i32, g: &Gfx) -> View {
     let (fov, near, far, h, look_y, dist) = match idx {
         2 => (20.0, 6.0, 210.0, 12.0, 1.0, 40.0),
@@ -139,8 +160,9 @@ pub fn chase_view(w: &World, idx: i32, g: &Gfx) -> View {
     };
     let a = w.poslist.last_angle(0.09) * DEG;
     let p = &w.player;
-    let pos = vec3(p.cx - dist * a.sin(), h, p.cy + dist * a.cos());
-    View { cam: with_full(camera(fov, near, far, pos, vec3(p.cx, look_y, p.cy), Vec3::Y, None), g), radius: 0 }
+    let origin = vec2(p.cx, p.cy);
+    let pos = vec3(-dist * a.sin(), h, dist * a.cos());
+    View { cam: with_full(camera(fov, near, far, pos, vec3(0.0, look_y, 0.0), Vec3::Y, None), g), radius: 0, origin }
 }
 
 /// Driver's-seat camera (mode 4): eye placed ahead of the rear axle, leaning with inertia.
@@ -150,9 +172,15 @@ pub fn driver_view(w: &World, right_driver: bool, g: &Gfx) -> View {
     let eye = info.eye;
     let eh = info.eye_height;
     let e1 = eye - 1.0;
-    let mut pos = vec3(p.cx * eye - p.x * e1, eh, p.cy * eye - p.y * e1);
-    let mut tgt = vec3(p.x * -7.5 - p.cx * -8.5, eh, p.y * -7.5 - p.cy * -8.5);
-    let mut side = vec2(p.cx - p.x, p.cy - p.y);
+    // body-centre cx/cy *is* the origin (shifts to exactly 0); x/y (the rear axle) is a separate
+    // point a few metres away, so it becomes a small bounded offset from that origin instead of
+    // another huge absolute coordinate - same trick `render_world` uses for every other position.
+    let origin = vec2(p.cx, p.cy);
+    let (cx, cy) = (0.0, 0.0);
+    let (rx, ry) = (p.x - origin.x, p.y - origin.y);
+    let mut pos = vec3(cx * eye - rx * e1, eh, cy * eye - ry * e1);
+    let mut tgt = vec3(rx * -7.5 - cx * -8.5, eh, ry * -7.5 - cy * -8.5);
+    let mut side = vec2(cx - rx, cy - ry);
     side = vec2(-side.y, side.x); // rotate 90 degrees
     let s = if right_driver { 1.0 } else { -1.0 };
     pos.x += s * side.x * 0.12;
@@ -176,14 +204,18 @@ pub fn driver_view(w: &World, right_driver: bool, g: &Gfx) -> View {
     vph = vph.max(1);
     cam.viewport = Some((vx, vy, vpw, vph));
     cam.aspect = Some(g.vw / vh);
-    View { cam, radius: 0 }
+    View { cam, radius: 0, origin }
 }
+
+// ending_view/success_view/carselect_view are short, one-off cameras (race end, car select)
+// rather than the continuous driving view, so they're left in absolute world space
+// (origin: Vec2::ZERO - render_world does no shifting for them).
 
 pub fn ending_view(w: &World, t: f32, g: &Gfx) -> View {
     let f4 = (t + 15.0).min(20.0);
     let p = &w.player;
     let pos = vec3(p.cx - (0.3 * t).cos() * f4, 0.2 * f4, p.cy + f4 * (0.3 * t).sin());
-    View { cam: with_full(camera(20.0, 5.0, 280.0, pos, vec3(p.cx, 1.0, p.cy), Vec3::Y, None), g), radius: 1 }
+    View { cam: with_full(camera(20.0, 5.0, 280.0, pos, vec3(p.cx, 1.0, p.cy), Vec3::Y, None), g), radius: 1, origin: Vec2::ZERO }
 }
 
 /// Fixed spot just beside the road, chosen when the mission is completed.
@@ -194,7 +226,7 @@ pub fn success_pos(w: &World) -> Vec3 {
 
 pub fn success_view(w: &World, pos: Vec3, g: &Gfx) -> View {
     let p = &w.player;
-    View { cam: with_full(camera(25.0, 1.0, 280.0, pos, vec3(p.cx, 1.0, p.cy), Vec3::Y, None), g), radius: 1 }
+    View { cam: with_full(camera(25.0, 1.0, 280.0, pos, vec3(p.cx, 1.0, p.cy), Vec3::Y, None), g), radius: 1, origin: Vec2::ZERO }
 }
 
 /// Car-select screen: slow orbit around the parked car.
@@ -202,33 +234,48 @@ pub fn carselect_view(w: &World, t: f32, right_driver: bool, g: &Gfx) -> View {
     let a = t * 0.1;
     let s = if right_driver { 1.0 } else { -1.0 };
     let pos = vec3(s * (4.8 - 10.0 * a.cos()) + 1960.0, 3.0, 1984.0 - 10.0 * a.sin());
-    View { cam: with_full(camera(36.0, 2.0, 210.0, pos, vec3(w.player.cx, 0.5, w.player.cy), Vec3::Y, None), g), radius: 0 }
+    View { cam: with_full(camera(36.0, 2.0, 210.0, pos, vec3(w.player.cx, 0.5, w.player.cy), Vec3::Y, None), g), radius: 0, origin: Vec2::ZERO }
 }
 
-/// Rear-view and side mirrors (cameras `camBack`, `camLeft`, `camRight`).
+/// Rear-view and side mirrors (cameras `camBack`, `camLeft`, `camRight`). Same floating-origin
+/// treatment as `driver_view`: `cx`/`cy` (body centre) is the origin, `x`/`y` (rear axle) becomes
+/// the small bounded offset `(rx, ry)` from it.
 pub fn mirror_view(w: &World, which: u8) -> View {
     let p = &w.player;
     let eh = car(p.kind).eye_height;
+    let origin = vec2(p.cx, p.cy);
+    let (cx, cy) = (0.0, 0.0);
+    let (rx, ry) = (p.x - origin.x, p.y - origin.y);
     match which {
         0 => {
-            let pos = vec3(p.x * -1.5 + p.cx * 2.5, eh, p.y * -1.5 + p.cy * 2.5);
-            let tgt = vec3(p.cx * -1.5 + p.x * 2.5, eh, p.cy * -1.5 + p.y * 2.5);
-            View { cam: camera(15.0, 4.0, 210.0, pos, tgt, Vec3::Y, Some(-2.5)), radius: 0 }
+            let pos = vec3(rx * -1.5 + cx * 2.5, eh, ry * -1.5 + cy * 2.5);
+            let tgt = vec3(cx * -1.5 + rx * 2.5, eh, cy * -1.5 + ry * 2.5);
+            View { cam: camera(15.0, 4.0, 210.0, pos, tgt, Vec3::Y, Some(-2.5)), radius: 0, origin }
         }
         _ => {
-            let mut v = vec2(p.cx - p.x, p.cy - p.y);
+            let mut v = vec2(cx - rx, cy - ry);
             v = vec2(-v.y, v.x);
             let k = (p.half_width * 1.42) / p.pitch;
-            let mut pos = vec3(p.x * -0.5 + p.cx * 1.5, eh - 0.2, p.y * -0.5 + p.cy * 1.5);
-            let mut tgt = vec3(p.cx * -0.5 + p.x * 1.5, eh - 0.2, p.cy * -0.5 + p.y * 1.5);
+            let mut pos = vec3(rx * -0.5 + cx * 1.5, eh - 0.2, ry * -0.5 + cy * 1.5);
+            let mut tgt = vec3(cx * -0.5 + rx * 1.5, eh - 0.2, cy * -0.5 + ry * 1.5);
             let sgn = if which == 1 { -1.0 } else { 1.0 };
             pos.x += sgn * v.x * k;
             pos.z += sgn * v.y * k;
             tgt.x += sgn * v.x * k;
             tgt.z += sgn * v.y * k;
-            View { cam: camera(30.0, 0.1, 210.0, pos, tgt, Vec3::Y, Some(-1.5)), radius: 0 }
+            View { cam: camera(30.0, 0.1, 210.0, pos, tgt, Vec3::Y, Some(-1.5)), radius: 0, origin }
         }
     }
+}
+
+/// Rotates `car_wheel.obj` about its own hub by `steer_deg`, in the same car-local space the
+/// model's vertices are already in (before the outer `at(...)` body transform is applied).
+/// Pivot and spin axis were measured directly off the wheel mesh with a PCA over its points (the
+/// smallest-variance axis is the disc's own normal) - see `convert_interior.py`'s `cabin_placement.txt`.
+fn steering_wheel_spin(steer_deg: f32) -> Mat4 {
+    const PIVOT: Vec3 = vec3(0.3955, 0.9193, 0.3554);
+    const AXIS: Vec3 = vec3(0.0022, -0.3047, 0.9524);
+    Mat4::from_translation(PIVOT) * Mat4::from_axis_angle(AXIS, steer_deg * DEG) * Mat4::from_translation(-PIVOT)
 }
 
 fn draw_wheels(a: &Assets, cx: f32, cz: f32, yaw: f32, h: f32, front: f32, back: f32, ratio: f32, spin: f32) {
@@ -247,7 +294,11 @@ fn draw_wheels_tinted(a: &Assets, cx: f32, cz: f32, yaw: f32, h: f32, front: f32
 }
 
 /// Draws the whole scene for the active camera (`renderObject`).
-pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drifts: &DriftMarks) {
+/// `cockpit`: `Some(steer_deg)` draws the 3D dashboard/seats/console and the separately-rigged
+/// steering wheel (rotated by `steer_deg` about its own hub) right after the player's car body -
+/// pass `None` from any view where the player isn't sitting in the driver's seat (chase cameras,
+/// mirrors), since there's no reason to pay for that draw when it can't be seen.
+pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drifts: &DriftMarks, cockpit: Option<f32>) {
     set_camera(&view.cam);
     if view.cam.render_target.is_some() {
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
@@ -257,6 +308,11 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
     let cam = view.cam.position;
     let rm = &a.road_model;
     let rt = &a.road_tex;
+    // floating origin (see the comment on `chase_view`): every world-space coordinate below has
+    // `ox`/`oy` subtracted before it reaches a model matrix, so it stays small regardless of how
+    // far `cx`/`cy` have actually grown. `view.cam.position`/`.target` were already built relative
+    // to this same origin by whichever `*_view` function made this `View`.
+    let (ox, oy) = (view.origin.x, view.origin.y);
 
     // which strip of city blocks is visible: along the direction of travel
     let (cxi, cyi) = (w.player.cell_x, w.player.cell_y);
@@ -301,7 +357,7 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
         for cx in x0..=x1 {
             for cy in y0..=y1 {
                 let yaw = ((i / 2) * 90 + (i % 2) * 180) as f32 + rd_flag;
-                lm.draw(lt, &at((cx * 140) as f32 + x, 0.0, (cy * 140) as f32 + z, yaw), WHITE);
+                lm.draw(lt, &at((cx * 140) as f32 + x - ox, 0.0, (cy * 140) as f32 + z - oy, yaw), WHITE);
             }
         }
     }
@@ -309,14 +365,14 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
     // roads
     for cx in x0..=x1 {
         for cy in y0..=y1 {
-            rm[0].draw(&rt[0], &at((cx * 140) as f32, 0.0, (cy * 140) as f32, 0.0), WHITE);
+            rm[0].draw(&rt[0], &at((cx * 140) as f32 - ox, 0.0, (cy * 140) as f32 - oy, 0.0), WHITE);
         }
     }
     // buildings alternate between two facades
     for cx in x0..=x1 {
         for cy in y0..=y1 {
             let tex = if (cx + cy) % 2 == 0 { &rt[13] } else { &rt[14] };
-            rm[18].draw(tex, &at((cx * 140) as f32, 0.0, (cy * 140) as f32, 0.0), WHITE);
+            rm[18].draw(tex, &at((cx * 140) as f32 - ox, 0.0, (cy * 140) as f32 - oy, 0.0), WHITE);
         }
     }
 
@@ -325,12 +381,12 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
         let m = if w.in_parking_lot { &rm[13] } else { &rm[12] };
         let rect = &w.parking.rect;
         let yaw = if rect.hy < rect.hx { 90.0 } else { 0.0 };
-        m.draw(&rt[12], &at(rect.c.x, 0.0, rect.c.y, yaw), WHITE);
+        m.draw(&rt[12], &at(rect.c.x - ox, 0.0, rect.c.y - oy, yaw), WHITE);
     }
     if w.checkpoint.active {
         let rect = &w.checkpoint.rect;
         let yaw = if rect.hy < rect.hx { 90.0 } else { 0.0 };
-        rm[2].draw(&rt[2], &at(rect.c.x, 0.0, rect.c.y, yaw), WHITE);
+        rm[2].draw(&rt[2], &at(rect.c.x - ox, 0.0, rect.c.y - oy, yaw), WHITE);
     }
 
     // barricades: two posts per arm
@@ -338,9 +394,9 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
         let horiz = b.rect.hy < b.rect.hx;
         for d in [-5.0, 5.0] {
             let m = if horiz {
-                at(b.rect.c.x + d, 0.0, b.rect.c.y, 90.0)
+                at(b.rect.c.x + d - ox, 0.0, b.rect.c.y - oy, 90.0)
             } else {
-                at(b.rect.c.x, 0.0, b.rect.c.y + d, 0.0)
+                at(b.rect.c.x - ox, 0.0, b.rect.c.y + d - oy, 0.0)
             };
             rm[1].draw(&rt[1], &m, WHITE);
         }
@@ -348,70 +404,75 @@ pub fn render_world(a: &Assets, w: &World, right_driver: bool, view: &View, drif
 
     // skid marks
     for d in &drifts.marks {
-        rm[6].draw(&rt[6], &at(d.x, 0.0, d.y, d.angle), WHITE);
+        rm[6].draw(&rt[6], &at(d.x - ox, 0.0, d.y - oy, d.angle), WHITE);
     }
 
     // traffic, brake lights, wheels
     for c in w.cars.iter().filter(|c| c.visible) {
-        let m = at(c.rec.c.x, 0.0, c.rec.c.y, 180.0 - c.angle as f32);
+        let m = at(c.rec.c.x - ox, 0.0, c.rec.c.y - oy, 180.0 - c.angle as f32);
         a.car_model[c.kind].draw(&a.car_tex[c.kind], &m, WHITE);
         if c.braking {
             a.light_model[c.kind].draw(&rt[9], &m, WHITE);
         }
-        draw_wheels(a, c.rec.c.x, c.rec.c.y, 180.0 - c.angle as f32, c.wheel_height, c.wheel_front, c.wheel_back, c.wheel_width_ratio, c.ang_distance);
+        draw_wheels(a, c.rec.c.x - ox, c.rec.c.y - oy, 180.0 - c.angle as f32, c.wheel_height, c.wheel_front, c.wheel_back, c.wheel_width_ratio, c.ang_distance);
     }
     let p = &w.player;
-    let m = at(p.cx, 0.0, p.cy, 180.0 - p.angle);
+    let m = at(p.cx - ox, 0.0, p.cy - oy, 180.0 - p.angle);
     a.car_model[p.kind].draw(&a.car_tex[p.kind], &m, WHITE);
     if p.braking {
         a.light_model[p.kind].draw(&rt[9], &m, WHITE);
     }
-    draw_wheels(a, p.cx, p.cy, 180.0 - p.angle, p.wheel_height, car(p.kind).wheel_front, car(p.kind).wheel_back, car(p.kind).wheel_width_ratio, p.ang_distance);
+    draw_wheels(a, p.cx - ox, p.cy - oy, 180.0 - p.angle, p.wheel_height, car(p.kind).wheel_front, car(p.kind).wheel_back, car(p.kind).wheel_width_ratio, p.ang_distance);
+    if let Some(steer_deg) = cockpit {
+        a.cabin_model.draw(&a.cabin_tex, &m, WHITE);
+        a.wheel_model.draw(&a.cabin_tex, &(m * steering_wheel_spin(steer_deg)), WHITE);
+    }
 
     // the remote opponent (`renderOpponentCar`): drawn with glColor4f(0.2, 0.2, 0.2, 0.2), a faint
     // dark shadow of a car that never collides with ours
     if w.online {
         let o = &w.opponent;
         let ghost = Color::new(0.2, 0.2, 0.2, 0.2);
-        let m = at(o.cx, 0.0, o.cy, 180.0 - o.angle);
+        let m = at(o.cx - ox, 0.0, o.cy - oy, 180.0 - o.angle);
         a.car_model[o.kind].draw(&a.car_tex[o.kind], &m, ghost);
-        draw_wheels_tinted(a, o.cx, o.cy, 180.0 - o.angle, o.wheel_height, car(o.kind).wheel_front, car(o.kind).wheel_back, car(o.kind).wheel_width_ratio, o.ang_distance, ghost);
+        draw_wheels_tinted(a, o.cx - ox, o.cy - oy, 180.0 - o.angle, o.wheel_height, car(o.kind).wheel_front, car(o.kind).wheel_back, car(o.kind).wheel_width_ratio, o.ang_distance, ghost);
     }
 
     // roadside fences
     for cx in x0..=x1 {
         for cy in y0..=y1 {
-            rm[19].draw(&rt[13], &at((cx * 140) as f32, 0.0, (cy * 140) as f32, 0.0), WHITE);
+            rm[19].draw(&rt[13], &at((cx * 140) as f32 - ox, 0.0, (cy * 140) as f32 - oy, 0.0), WHITE);
         }
     }
 
     // characters at the end of a crash / VIP drop-off (ending camera only)
     if view.radius == 1 {
-        draw_characters(a, w, w.mission);
+        draw_characters(a, w, w.mission, view.origin);
     }
     gl_use_default_material();
 }
 
-fn draw_characters(a: &Assets, w: &World, _mission: Mission) {
+fn draw_characters(a: &Assets, w: &World, _mission: Mission, origin: Vec2) {
+    let (ox, oy) = (origin.x, origin.y);
     let t = w.travel_time; // animation clock: bob between two poses
     let rt = &a.road_tex;
     let rm = &a.road_model;
     if w.driver.active {
         let d = &w.driver.rect.c;
         let (m1, m2) = ((1.5 * t) as i32 % 2 == 0, ((t + 0.5) as i32) % 2 == 0);
-        rm[if m1 { 9 } else { 8 }].draw(&rt[8], &at(d.x, 0.0, d.y - 0.8, 0.0), WHITE);
-        rm[if m2 { 11 } else { 10 }].draw(&rt[10], &at(d.x, 0.0, d.y + 0.8, 180.0), WHITE);
+        rm[if m1 { 9 } else { 8 }].draw(&rt[8], &at(d.x - ox, 0.0, d.y - 0.8 - oy, 0.0), WHITE);
+        rm[if m2 { 11 } else { 10 }].draw(&rt[10], &at(d.x - ox, 0.0, d.y + 0.8 - oy, 180.0), WHITE);
     }
     if w.professor.active {
         let pr = &w.professor.rect;
         let alt = ((t + 0.5) as i32) % 2 == 0;
         let (m1, m2) = (if alt { 15 } else { 14 }, if alt { 17 } else { 16 });
         if pr.hy > pr.hx {
-            rm[m1].draw(&rt[8], &at(pr.c.x + 0.8, 0.0, pr.c.y, 270.0), WHITE);
-            rm[m2].draw(&rt[11], &at(pr.c.x - 0.8, 0.0, pr.c.y, 90.0), WHITE);
+            rm[m1].draw(&rt[8], &at(pr.c.x + 0.8 - ox, 0.0, pr.c.y - oy, 270.0), WHITE);
+            rm[m2].draw(&rt[11], &at(pr.c.x - 0.8 - ox, 0.0, pr.c.y - oy, 90.0), WHITE);
         } else {
-            rm[m1].draw(&rt[8], &at(pr.c.x, 0.0, pr.c.y - 0.8, 0.0), WHITE);
-            rm[m2].draw(&rt[11], &at(pr.c.x, 0.0, pr.c.y + 0.8, 180.0), WHITE);
+            rm[m1].draw(&rt[8], &at(pr.c.x - ox, 0.0, pr.c.y - 0.8 - oy, 0.0), WHITE);
+            rm[m2].draw(&rt[11], &at(pr.c.x - ox, 0.0, pr.c.y + 0.8 - oy, 180.0), WHITE);
         }
     }
 }
@@ -439,6 +500,6 @@ pub fn render_cur_car(a: &Assets, g: &Gfx, kind: usize) {
 pub fn render_mirror(a: &Assets, w: &World, right_driver: bool, which: u8, rt: &RenderTarget, drifts: &DriftMarks) {
     let mut view = mirror_view(w, which);
     view.cam.render_target = Some(rt.clone());
-    render_world(a, w, right_driver, &view, drifts);
+    render_world(a, w, right_driver, &view, drifts, None); // mirrors never show the cockpit interior
     set_default_camera();
 }

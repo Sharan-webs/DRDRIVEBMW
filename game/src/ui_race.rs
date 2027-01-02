@@ -35,7 +35,7 @@ impl Game {
     pub fn render_car_select(&mut self) {
         clear_background(BLACKISH);
         let view = scene::carselect_view(&self.world, self.mode_time * 0.1, self.save.right_driver, &self.g);
-        scene::render_world(&self.a, &self.world, self.save.right_driver, &view, &self.drifts);
+        scene::render_world(&self.a, &self.world, self.save.right_driver, &view, &self.drifts, None);
         set_default_camera();
         self.render_gold(0, 0);
         let sh = self.g.sh;
@@ -107,7 +107,8 @@ impl Game {
             _ => scene::chase_view(w, self.camera_mode, &self.g),
         };
         clear_background(BLACKISH);
-        scene::render_world(&self.a, w, rd, &view, &self.drifts);
+        let cockpit = if cam4 { Some(s.wheel_angle) } else { None };
+        scene::render_world(&self.a, w, rd, &view, &self.drifts, cockpit);
         set_default_camera();
 
         // mirror frames + pictures
@@ -152,11 +153,10 @@ impl Game {
             g.h(ui, S::GEAR[if w.gear == 2 { 6 } else { 7 }], f10, (f8 + 20.0) - 5.0);
             g.h(ui, S::GEAR[if w.gear == 3 { 8 } else { 9 }], f10, (f8 + 60.0) - 5.0);
         }
-        // dashboard + needles
+        // speed/fuel readout (the real dashboard's gauge cluster is a static texture - see
+        // game/src/cockpit.rs - so this is the one bit of live info it can't show on its own)
         if cam4 && matches!(mode, 2 | 3 | 4) {
-            // BMW cockpit rendered in code: wheel turns, needles move
-            let steer = self.session.as_ref().map(|s| s.wheel_angle).unwrap_or(0.0);
-            crate::cockpit::draw_cockpit(steer, w.speed * 3.6, w.gas_left / w.gas_initial.max(1.0), w.vec_inertia.x * 0.02);
+            crate::cockpit::draw_speed_hud(w.speed * 3.6, w.gas_left / w.gas_initial.max(1.0));
         }
         // navigation + coin stack + blinkers + timer (driving only)
         if mode == 3 {
